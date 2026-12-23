@@ -1,0 +1,297 @@
+# Octoscanner quality rules: Python hooks
+# Handwritten rules
+
+rules:
+  - id: QLT-PY-HOOK-0001
+    message: >
+      Plugin does not register the `octoprint.plugin.softwareupdate.check_config` hook,
+      so OctoPrint's Software Update plugin cannot notify users about new releases.
+    languages: [generic]
+    severity: MEDIUM
+    patterns:
+      # Reports the module's first top-level plugin definition, so that each plugin
+      # module yields a single finding.
+      - pattern-regex: |-
+          (?msx)                               # m: `^` at each line, s: `.` also matches newlines, x: ignore spaces and `#` comments
+          \A .*? ^                             # skip to the first line that starts with
+          \K                                   # (the finding starts here)
+          (?:
+              def \s+ __plugin_load__ \s* \(   # `def __plugin_load__(`
+            | __plugin_implementation__ \s* =  # or `__plugin_implementation__ =`
+            | __plugin_hooks__ \s* =           # or `__plugin_hooks__ =`
+          )
+      # Drops the whole module when it registers the hook, e.g. as a `__plugin_hooks__`
+      # dict key, in a `__plugin_hooks__[...]` assignment or in a
+      # `__plugin_hooks__.update(...)` call.
+      - pattern-not-regex: |-
+          (?msx)                                                         # m: `^` at each line, s: `.` also matches newlines, x: ignore spaces and `#` comments
+          \A                                                             # match from the start of the module
+          (?=                                                            # if, somewhere after it,
+              .* ^ [^\#\n]*                                              # a line, not commented out before that point,
+              ["'] octoprint\.plugin\.softwareupdate\.check_config ["']  # quotes the hook name
+          )
+          .*                                                             # up to the end of the module
+    paths:
+      include:
+        - "*.py"
+    metadata:
+      type: quality
+      since: 1.2.0
+      suggestion: >
+        Implement the `octoprint.plugin.softwareupdate.check_config` hook.
+        See https://docs.octoprint.org/en/dev/bundledplugins/softwareupdate.html#sec-bundledplugins-softwareupdate-hooks-check-config.
+  - id: QLT-PY-HOOK-0002
+    message: >
+      OctoPrint's Software Update plugin ignores this key of a prerelease channel, which looks
+      like a misspelling of `commitish`, the list of branches whose prereleases the channel
+      offers. Users on this channel therefore only get the prereleases created from the
+      channel's `branch`.
+    languages: [python]
+    severity: MEDIUM
+    patterns:
+      - pattern-either:
+          - pattern: $FUNC(..., prerelease_branches=$BRANCHES, ...)
+          - pattern: '{..., "prerelease_branches": $BRANCHES, ...}'
+          - pattern: '{..., **$BASE, ..., "prerelease_branches": $BRANCHES, ...}'
+          - pattern: $CONFIG["prerelease_branches"] = $BRANCHES
+          - pattern: $CONFIG["prerelease_branches"] += $BRANCHES
+          - pattern: $CONFIG["prerelease_branches"].$METHOD(..., $BRANCHES)
+      - metavariable-pattern:
+          metavariable: $BRANCHES
+          patterns:
+            - pattern-either:
+                - pattern: dict(..., $KEY=$VALUE, ...)
+                - pattern: '{..., "$KEY": $VALUE, ...}'
+                - pattern: '{..., **$BASE, ..., "$KEY": $VALUE, ...}'
+            # Skip the channels that also set `commitish`, e.g. to support both spellings
+            - pattern-not: dict(..., commitish=..., ...)
+            - pattern-not: '{..., "commitish": ..., ...}'
+            - pattern-not: '{..., **$BASE, ..., "commitish": ..., ...}'
+            - metavariable-regex:
+                metavariable: $KEY
+                regex: |-
+                  (?x)
+                  # Any key other than `commitish`
+                  (?!commitish$)
+                  # that looks like it, in any case
+                  (?i: .*? (?:
+                      com+it              # starting like it, e.g. `comittish` or `Committish`
+                    | it+ [-_]? i? s+ h   # ending like it, e.g. `cmmitish`
+                    | com+ .{0,4} s+ h    # with a typo in between, e.g. `commtish`
+                  ) )
+      - focus-metavariable: $KEY
+    metadata:
+      type: quality
+      since: 1.2.16
+      suggestion: >
+        Rename the key to `commitish`.
+        See https://docs.octoprint.org/en/dev/bundledplugins/softwareupdate.html#sec-bundledplugins-softwareupdate-configuration-versionchecks.
+  - id: QLT-PY-HOOK-0003
+    message: >
+      OctoPrint's Software Update plugin installs updates from this `pip` URL, which has
+      neither a `{target_version}` nor a `{target}` placeholder. Each update therefore
+      installs whatever the URL points to at that moment, e.g. the head of a branch or the
+      latest release, instead of the version offered to the user. When the two differ,
+      OctoPrint keeps offering the same update even after it has been installed.
+    languages: [python]
+    severity: MEDIUM
+    patterns:
+      # The `pip` value of a Software Update check
+      - pattern-either:
+          - pattern: $FUNC(..., pip=$PIP, ...)
+          - pattern: '{..., "pip": $PIP, ...}'
+          - pattern: '{..., **$BASE, ..., "pip": $PIP, ...}'
+          - pattern: $CHECK["pip"] = $PIP
+          - pattern: $CHECK.setdefault("pip", $PIP)
+      # whose source code is a URL without the expected placeholders
+      - metavariable-regex:
+          metavariable: $PIP
+          regex: |-
+            (?sx)
+            # A string literal, possibly in parentheses, at the start of the value
+            (?:\(\s*)* (?:[rRuU]|[fF][rR]?|[rR][fF])? ["']
+            # then a URL
+            (?=.*://)
+            # without placeholders
+            (?!.*\{target(?:_version)?(?:![rsa])?(?::[^{}]*)?\})
+      # Skip the values whose placeholder the regex above can't see in the source code, e.g.
+      # split across adjacent literals or held in a constant
+      - pattern-not: $FUNC(..., pip="=~/\{target(?:_version)?(?:![rsa])?(?::[^{}]*)?\}/", ...)
+      - pattern-not: '{..., "pip": "=~/\{target(?:_version)?(?:![rsa])?(?::[^{}]*)?\}/", ...}'
+      - pattern-not: '{..., **$BASE, ..., "pip": "=~/\{target(?:_version)?(?:![rsa])?(?::[^{}]*)?\}/", ...}'
+      - pattern-not: $CHECK["pip"] = "=~/\{target(?:_version)?(?:![rsa])?(?::[^{}]*)?\}/"
+      - pattern-not: $CHECK.setdefault("pip", "=~/\{target(?:_version)?(?:![rsa])?(?::[^{}]*)?\}/")
+      # Skip the checks whose offered version needs no release URL
+      - pattern-not: $FUNC(..., type="=~/^(?:\w+_commit|httpheader|jsondata|always_current|never_current)$/", ...)
+      - pattern-not: '{..., "type": "=~/^(?:\w+_commit|httpheader|jsondata|always_current|never_current)$/", ...}'
+      - pattern-not: '{..., **$BASE, ..., "type": "=~/^(?:\w+_commit|httpheader|jsondata|always_current|never_current)$/", ...}'
+      # Skip the checks that update with another method, which ignores `pip`
+      - pattern-not: $FUNC(..., method="=~/^(?!pip$)/", ...)
+      - pattern-not: '{..., "method": "=~/^(?!pip$)/", ...}'
+      - pattern-not: '{..., **$BASE, ..., "method": "=~/^(?!pip$)/", ...}'
+      - focus-metavariable: $PIP
+    metadata:
+      type: quality
+      since: 1.2.0
+      suggestion: >
+        Put the `{target_version}` placeholder in the URL, e.g.
+        `https://github.com/<user>/<repo>/archive/{target_version}.zip`, or
+        `https://github.com/<user>/<repo>/releases/download/{target_version}/<asset>` for a
+        release asset, so that each update installs the version offered to the user.
+        See https://docs.octoprint.org/en/dev/bundledplugins/softwareupdate.html#sec-bundledplugins-softwareupdate-configuration-updatemethods.
+  - id: QLT-PY-HOOK-0004
+    message: >
+      This Software Update check sets `prerelease` to true, so every user gets prereleases
+      by default, without having chosen a prerelease channel.
+    languages: [python]
+    severity: MEDIUM
+    patterns:
+      # A Software Update check that offers release channels and sets `prerelease`
+      - pattern-either:
+          - pattern: $FUNC(..., prerelease=$PRERELEASE, ..., stable_branch=$STABLE, ...)
+          - pattern: '{..., "prerelease": $PRERELEASE, ..., "stable_branch": $STABLE, ...}'
+          - pattern: '{..., **$BASE, ..., "prerelease": $PRERELEASE, ..., "stable_branch": $STABLE, ...}'
+      # to true
+      - metavariable-comparison:
+          metavariable: $PRERELEASE
+          comparison: $PRERELEASE == True
+      - focus-metavariable: $PRERELEASE
+    metadata:
+      type: quality
+      since: 1.5.0
+      suggestion: >
+        Remove `prerelease` and `prerelease_channel` from the check: OctoPrint sets them when
+        the user picks a release channel in its settings.
+        See https://docs.octoprint.org/en/dev/bundledplugins/softwareupdate.html#sec-bundledplugins-softwareupdate-configuration-versionchecks.
+  - id: QLT-PY-HOOK-0005
+    message: >
+      This Software Update check uses `updateplugindemo`, the key of the example in OctoPrint's
+      documentation, instead of the plugin's identifier.
+    languages: [python]
+    severity: MEDIUM
+    patterns:
+      - pattern-either:
+          - pattern: '{..., "updateplugindemo": $CHECK, ...}'
+          - pattern: dict(..., updateplugindemo=$CHECK, ...)
+          - pattern: $CHECKS["updateplugindemo"] = $CHECK
+      - focus-metavariable: $CHECK
+    metadata:
+      type: quality
+      since: 1.2.0
+      suggestion: >
+        Use the plugin's identifier as the key, e.g. `self._identifier`.
+        See https://docs.octoprint.org/en/dev/bundledplugins/softwareupdate.html#sec-bundledplugins-softwareupdate-hooks-check-config.
+  - id: QLT-PY-HOOK-0006
+    message: >
+      The `user` and `repo` of this Software Update check name a different GitHub repository
+      than its `pip` URL. OctoPrint looks for new versions in the first and installs them from
+      the second, so one of the two is probably wrong or outdated.
+    languages: [python]
+    severity: MEDIUM
+    patterns:
+      # A Software Update check on GitHub with a `pip` URL
+      - pattern-either:
+          - pattern: '{..., $KEY: $CHECK, ...}'
+          - pattern: dict(..., $KEY=$CHECK, ...)
+      - metavariable-pattern:
+          metavariable: $CHECK
+          pattern-either:
+            - pattern: '{..., "type": "=~/^github_/", ..., "pip": $PIP, ...}'
+            - pattern: dict(..., type="=~/^github_/", ..., pip=$PIP, ...)
+      # whose `user` and `repo` name another repository than the URL.
+      - metavariable-pattern:
+          metavariable: $CHECK
+          language: generic
+          pattern-regex: |-
+            (?x)
+            \A
+            # The user and the repository where the check looks for releases, on a line that
+            # isn't commented out
+            (?= (?: [^\n]*+ \n )*? [^\#\n]*? (?: ["']user["'] \s*+ : | \b user \s*+ = ) \s*+ [A-Za-z]{0,2} ["'] (?<user> [\w.-]++ ) ["'] )
+            (?= (?: [^\n]*+ \n )*? [^\#\n]*? (?: ["']repo["'] \s*+ : | \b repo \s*+ = ) \s*+ [A-Za-z]{0,2} ["'] (?<repo> [\w.-]++ ) ["'] )
+            # and a `pip` URL on GitHub, possibly in parentheses,
+            (?= (?: [^\n]*+ \n )*? [^\#\n]*? (?: ["']pip["'] \s*+ : | \b pip \s*+ = ) \s*+ (?: \( \s*+ )?+ [A-Za-z]{0,2} ["']
+                (?: git\+ )?+ https?:// (?: www\. )?+ github\.com /
+                # whose user and repository are written out in the same string, e.g. not
+                # interpolated or split across literals,
+                (?= [\w.-]++ / [\w.-]++ [/@#?] )
+                # that names another repository, in any case
+                (?! (?i) \k<user> / \k<repo> (?: \.git )?+ [/@#?] ) )
+      - focus-metavariable: $PIP
+    metadata:
+      type: quality
+      since: 1.2.0
+      suggestion: >
+        Make `user`, `repo` and the `pip` URL name the same, current repository, e.g.
+        `user="<user>"` and `repo="<repo>"` with
+        `https://github.com/<user>/<repo>/archive/{target_version}.zip`.
+        See https://docs.octoprint.org/en/dev/bundledplugins/softwareupdate.html#sec-bundledplugins-softwareupdate-configuration-versionchecks.
+  - id: QLT-PY-HOOK-0007
+    message: >
+      This `user` or `repo` of a Software Update check contains a space, which owner and
+      repository names can't contain, so OctoPrint's update check for the plugin fails.
+    languages: [python]
+    severity: MEDIUM
+    patterns:
+      # The `user` or the `repo` of a Software Update check on GitHub, Bitbucket or Forgejo
+      - pattern-either:
+          - pattern: '{..., "type": "=~/^(?:github|bitbucket|forgejo|codeberg)_/", ..., "user": $NAME, ...}'
+          - pattern: '{..., "type": "=~/^(?:github|bitbucket|forgejo|codeberg)_/", ..., "repo": $NAME, ...}'
+          - pattern: dict(..., type="=~/^(?:github|bitbucket|forgejo|codeberg)_/", ..., user=$NAME, ...)
+          - pattern: dict(..., type="=~/^(?:github|bitbucket|forgejo|codeberg)_/", ..., repo=$NAME, ...)
+      # written as a string with a space, e.g. a trailing one
+      - metavariable-pattern: {metavariable: $NAME, pattern: '"=~/\s/"'}
+      - focus-metavariable: $NAME
+    metadata:
+      type: quality
+      since: 1.2.0
+      suggestion: >
+        Remove the spaces from the name.
+        See https://docs.octoprint.org/en/dev/bundledplugins/softwareupdate.html#sec-bundledplugins-softwareupdate-configuration-versionchecks.
+  - id: QLT-PY-HOOK-0008
+    message: >
+      This hook handler lacks `*args` or `**kwargs`, which OctoPrint's documentation asks every
+      hook handler to accept, so it breaks if a future OctoPrint version passes the hook more
+      arguments.
+    languages: [generic]
+    severity: MEDIUM
+    paths:
+      include:
+        - "*.py"
+    pattern-either:
+      # A handler defined before its registration
+      - pattern-regex: |-
+          (?mx)
+          # Parentheses, up to two levels deep
+          (?(DEFINE) (?<parens> \( (?: [^()]++ | \( [^()]*+ \) )*+ \) ) )
+          ^ [ \t]*+ (?: async \s++ )?+ def \s++ (?<name> \w++ ) \s*+ \(
+          # Without both `*args` and `**kwargs`
+          (?! (?: [^()] | (?&parens) )*? (?<! \* ) \* \s*+ \w
+              (?: [^()] | (?&parens) )*? \*\* \s*+ \w )
+          # Registered later
+          (?= (?: ["'] [^"'\#]*+    # a string
+                | \# [^\n]*+        # a comment
+                | [^"'\#]++         # code
+              )*?
+              ["'] octoprint \. (?: (?! plugin ) \w++ | plugin \. (?: backup | pluginmanager ) ) \. [\w.]++ ["']
+              \s*+ (?: : | \] \s*+ = ) \s*+ \(?+ \s*+ (?: \w++ \. )*+ \k<name> \b (?! \s*+ \( ) )
+      # A handler defined after its registration
+      - pattern-regex: |-
+          (?mx)
+          # Parentheses, up to two levels deep
+          (?(DEFINE) (?<parens> \( (?: [^()]++ | \( [^()]*+ \) )*+ \) ) )
+          # At the start of a line or after the previous handler
+          (?: ^ | \G ) [^\#\n]*?
+          ["'] octoprint \. (?: (?! plugin ) \w++ | plugin \. (?: backup | pluginmanager ) ) \. [\w.]++ ["']
+          \s*+ (?: : | \] \s*+ = ) \s*+ \(?+ \s*+ (?: \w++ \. )*+ \K (?<name> \w++ ) \b (?! \s*+ \( )
+          # Defined later, without both `*args` and `**kwargs`
+          (?= (?: [^\n]*+ \n )*? [ \t]*+ (?: async \s++ )?+ def \s++ \k<name> \s*+ \(
+              (?! (?: [^()] | (?&parens) )*? (?<! \* ) \* \s*+ \w
+                  (?: [^()] | (?&parens) )*? \*\* \s*+ \w ) )
+    metadata:
+      type: quality
+      since: 1.2.0
+      suggestion: >
+        Add `*args, **kwargs`, or the one of them that is missing, at the end of its parameters,
+        e.g. `def on_gcode_received(self, comm, line, *args, **kwargs):`.
+        See https://docs.octoprint.org/en/dev/plugins/hooks.html#sec-plugins-hooks-available.

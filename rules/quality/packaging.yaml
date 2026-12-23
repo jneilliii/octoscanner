@@ -1,43 +1,43 @@
-# Packaging rules for OctoPrint plugins
+# Octoscanner quality rules: packaging
+# Handwritten rules
 
 rules:
   - id: QLT-PKG-0001
     message: >
-      Plugin uses the legacy `octoprint_setuptools.create_plugin_setup_parameters()`
-      in `setup.py` and likely still relies on the old packaging method.
+      Plugin still declares its package metadata in `setup.py` instead of using
+      the modern `pyproject.toml` packaging.
     languages: [python]
     severity: MEDIUM
-    pattern: octoprint_setuptools.create_plugin_setup_parameters(...)
+    # The legacy packaging: either the `octoprint_setuptools` helper, which adds the
+    # plugin entry point itself, or the entry point declared directly in `setup()`
+    pattern-either:
+      - pattern: octoprint_setuptools.create_plugin_setup_parameters(...)
+      - pattern: '"octoprint.plugin"'
+    paths:
+      include:
+        - setup.py
     metadata:
       type: quality
       suggestion: >
-        Migrate your plugin to pyproject.toml packaging.
+        Migrate your plugin to pyproject.toml packaging, e.g. with the command
+        `octoprint dev plugin:migrate-to-pyproject --path /path/to/your/plugin/checkout`.
         See https://docs.octoprint.org/en/dev/plugins/migration_pyproject_toml.html.
   - id: QLT-PKG-0002
     message: >
-      `setup.cfg` contains `universal = 1`, which produces wheels for both Python 2
-      and 3. Python 2 reached end-of-life in January 2020 and OctoPrint dropped
-      Python 2 support in version 1.8.0.
-    languages: [generic]
-    severity: MEDIUM
-    pattern-regex: 'universal\s*=\s*1'
-    paths:
-      include:
-        - setup.cfg
-    metadata:
-      type: quality
-      suggestion: >
-        Remove the `[bdist_wheel]` section with `universal = 1` from `setup.cfg`,
-        or delete `setup.cfg` entirely if it contains nothing else.
-  - id: QLT-PKG-0003
-    message: >
-      `pyproject.toml` is missing a `[build-system]` section. Without it, pip cannot
-      determine how to build the package.
+      `pyproject.toml` declares the package metadata in `[project]` but has no
+      `[build-system]` section.
     languages: [generic]
     severity: MEDIUM
     patterns:
-      - pattern-regex: "(?s)\\A.*\\z"
-      - pattern-not-regex: '\[build-system\]'
+      # The `[project]` table header, so that only migrated plugins are checked
+      - pattern-regex: |-
+          (?mx)                                        # m: `^` at each line, x: ignore spaces and `#` comments
+          ^ \h* \[ \h* (?: project | "project" | 'project' ) \h* \]   # the `[project]` table header, in any TOML quoting
+      # Leave out files with a `[build-system]` table
+      - pattern-not-regex: |-
+          (?msx)                                       # m: `^` at each line, s: `.` matches newlines, x: ignore spaces and `#` comments
+          \A (?= .*? ^ \h* \[ \h* (?: build-system | "build-system" | 'build-system' ) \h* \] )   # a file with a `[build-system]` table header,
+          .* \z                                        # matched as a whole
     paths:
       include:
         - pyproject.toml
@@ -50,64 +50,22 @@ rules:
         requires = ["setuptools>=68"]
         build-backend = "setuptools.build_meta"
         ```
-  - id: QLT-PKG-0004
-    message: >
-      `pyproject.toml` is missing a `[project]` section. Package metadata such as
-      name, version, description, and dependencies should be declared there
-      (PEP 621).
-    languages: [generic]
-    severity: MEDIUM
-    patterns:
-      - pattern-regex: "(?s)\\A.*\\z"
-      - pattern-not-regex: '\[project\]'
-    paths:
-      include:
-        - pyproject.toml
-    metadata:
-      type: quality
-      suggestion: |
-        Add a `[project]` section to `pyproject.toml` with at minimum:
-        ```toml
-        [project]
-        name = "OctoPrint-YourPlugin"
-        version = "1.0.0"
-        description = "Your plugin description"
-        authors = [
-            { name = "Your name", email = "Your email" },
-        ]
-        requires-python = ">=3.9"
-        dependencies = []
-        ```
-  - id: QLT-PKG-0005
-    message: >
-      `pyproject.toml` does not declare an OctoPrint plugin entry-point. Without
-      `[project.entry-points."octoprint.plugin"]`, OctoPrint cannot discover or
-      load the plugin.
-    languages: [generic]
-    severity: MEDIUM
-    patterns:
-      - pattern-regex: "(?s)\\A.*\\z"
-      - pattern-not-regex: 'octoprint\.plugin'
-    paths:
-      include:
-        - pyproject.toml
-    metadata:
-      type: quality
-      suggestion: |
-        Add the entry-point to `pyproject.toml`:
-        ```toml
-        [project.entry-points."octoprint.plugin"]
-        your_plugin_id = "octoprint_your_plugin"
-        ```
-  - id: QLT-PKG-0006
+  - id: QLT-PKG-0003
     message: >
       `pyproject.toml` does not declare `requires-python`. This field prevents
       installation on incompatible Python versions.
     languages: [generic]
     severity: MEDIUM
     patterns:
-      - pattern-regex: "(?s)\\A.*\\z"
-      - pattern-not-regex: 'requires-python'
+      # The `[project]` table header, so that only migrated plugins are checked
+      - pattern-regex: |-
+          (?mx)                                        # m: `^` at each line, x: ignore spaces and `#` comments
+          ^ \h* \[ \h* (?: project | "project" | 'project' ) \h* \]   # the `[project]` table header, in any TOML quoting
+      # Leave out files declaring `requires-python`
+      - pattern-not-regex: |-
+          (?msx)                                       # m: `^` at each line, s: `.` matches newlines, x: ignore spaces and `#` comments
+          \A (?= .*? ^ \h* (["']?) requires-python \1 \h* = )   # a file with the key, not commented out, possibly quoted,
+          .* \z                                        # matched as a whole
     paths:
       include:
         - pyproject.toml
@@ -119,7 +77,228 @@ rules:
         [project]
         requires-python = ">=3.9"
         ```
+  - id: QLT-PKG-0004
+    message: >
+      `setup.cfg` sets `universal` to true, which produces wheels for both Python 2
+      and 3. Python 2 reached end-of-life in January 2020 and OctoPrint dropped
+      Python 2 support in version 1.8.0.
+    languages: [generic]
+    severity: MEDIUM
+    pattern-regex: |-
+      (?mx)                                        # m: `^` and `$` at each line, x: ignore spaces and `#` comments
+      ^ (?:
+          \[bdist_wheel\] \N*+ \R                  # in the `[bdist_wheel]` section, whose name is case-sensitive,
+          (?:
+              (?> \h*+ (?: [\#;] \N*+ )? \R )*+ \h*+   # either as its first option, possibly indented after blank or comment lines,
+            | (?> (?! \[ | \h* (?i: universal ) \h* [=:] ) \N*+ \R )*+   # or at line start, after other lines of the section not setting it,
+          )
+          \K (?i: universal ) \h* [=:] \h*         # the option, in any case, since setuptools lowercases it,
+          (?i: 1 | y | yes | t | true | on )       # set to a value that bdist_wheel reads as true,
+          (?! \N*+ (?> \R (?! \[ | (?i: universal ) \h* [=:] ) \N*+ )*+ \R (?i: universal ) \h* [=:] )   # and not set again later in the section,
+        | \[wheel\] \N*+ \R                        # or in the legacy `[wheel]` section,
+          (?:
+              (?> \h*+ (?: [\#;] \N*+ )? \R )*+ \h*+
+            | (?> (?! \[ | \h* universal \h* [=:] ) \N*+ \R )*+
+          )
+          \K universal \h* [=:] \h*                # the option, lowercase only, since setuptools doesn't lowercase it there,
+          (?i: 1 | yes | true )                    # set to one of the only values it reads as true there,
+          (?! \N*+ (?> \R (?! \[ | universal \h* [=:] ) \N*+ )*+ \R universal \h* [=:] )
+      )
+      \h* \r? $                                    # with nothing else on the line,
+      (?! (?> \R \h* (?: [\#;] \N* )? (?= \R ) )*+ # and no indented line after it, past blank and comment lines,
+          \R \h+ [^\s\#;] )                        # that would continue the value and make it invalid
+    paths:
+      include:
+        - setup.cfg
+    metadata:
+      type: quality
+      suggestion: >
+        Remove the `universal` option from `setup.cfg`, together with its `[bdist_wheel]`
+        or `[wheel]` section if nothing else is left in it, or delete `setup.cfg` entirely
+        if it contains nothing else.
+  - id: QLT-PKG-0005
+    message: >
+      The plugin version should be declared only in the package metadata (`pyproject.toml`
+      or `setup.py`). The version overridden in `__plugin_version__` may accidentally drift
+      apart from it.
+    languages: [python]
+    severity: MEDIUM
+    patterns:
+      # A version string assigned to `__plugin_version__`. Computed values, e.g. read from
+      # the package metadata, can't drift apart and are left out.
+      - pattern-either:
+          - pattern: __plugin_version__ = "$VERSION"
+          - pattern: '__plugin_version__: $TYPE = "$VERSION"'
+      # At module level, where OctoPrint reads it
+      - pattern-not-inside: |
+          def $FUNCTION(...):
+            ...
+      - pattern-not-inside: |
+          class $CLASS:
+            ...
+      - pattern-not-inside: |
+          class $CLASS(...):
+            ...
+      - pattern-not-inside: |
+          try:
+            ...
+          except ...:
+            ...
+    paths:
+      include:
+        - __init__.py
+    # Don't treat a variable holding a version string as the string itself
+    options:
+      constant_propagation: false
+    metadata:
+      type: quality
+      suggestion: >
+        Remove `__plugin_version__` and declare the version only in `pyproject.toml` or
+        `setup.py`. If the plugin code needs its own version, use `self._plugin_version`,
+        which OctoPrint sets from the package metadata.
+  - id: QLT-PKG-0006
+    message: >
+      The plugin description should be declared only in the package metadata
+      (`pyproject.toml` or `setup.py`). The description overridden in
+      `__plugin_description__` may accidentally drift apart from it.
+    languages: [python]
+    severity: MEDIUM
+    patterns:
+      # A description string assigned to `__plugin_description__`. Computed values, e.g. read
+      # from the package metadata, can't drift apart and are left out.
+      - pattern-either:
+          - pattern: __plugin_description__ = "$DESCRIPTION"
+          - pattern: '__plugin_description__: $TYPE = "$DESCRIPTION"'
+      # At module level, where OctoPrint reads it
+      - pattern-not-inside: |
+          def $FUNCTION(...):
+            ...
+      - pattern-not-inside: |
+          class $CLASS:
+            ...
+      - pattern-not-inside: |
+          class $CLASS(...):
+            ...
+      - pattern-not-inside: |
+          try:
+            ...
+          except ...:
+            ...
+    paths:
+      include:
+        - __init__.py
+    # Don't treat a variable holding a description string as the string itself
+    options:
+      constant_propagation: false
+    metadata:
+      type: quality
+      suggestion: >
+        Remove `__plugin_description__` and declare the description only in `pyproject.toml`
+        or `setup.py`. OctoPrint then reads it from the package metadata.
   - id: QLT-PKG-0007
+    message: >
+      The plugin declares no usable author email: the address is missing, empty, not a
+      single plain address, or a no-reply, unreachable or placeholder address.
+    languages: [generic]
+    severity: MEDIUM
+    pattern-either:
+      # An author or maintainer email that isn't a usable address: an `email` of
+      # `pyproject.toml`, or in `setup.py` the `plugin_author_email` variable of the
+      # OctoPrint templates, an `author_email` or `maintainer_email` argument, or the
+      # `mail` argument of `octoprint_setuptools`
+      - pattern-regex: |-
+          (?mx)                                              # m: `^` at each line, x: ignore spaces and `#` comments
+          (?: ^ | \G )                                       # at line start (or after a previous finding on the line),
+          (?> [^\#\n"'] | """ (?: [^"\\\n] | \\. | "(?!"") )*+ """ | """ | ''' (?: [^'\\\n] | \\. | '(?!'') )*+ ''' | ''' | " (?: [^"\\\n] | \\. )*+ " | ' (?: [^'\\\n] | \\. )*+ ' | ' [^'\n]*? \\ ' )*?    # past code and strings but no comment,
+          (?<![\w-])                                         # a whole
+          (["']?) (?: email | plugin_author_email | author_email | maintainer_email | mail ) \1   # email key, possibly quoted,
+          \h* [=:] \h* [rRuU]?                               # assigned
+          \K (["'])                                          # a single-line string
+          (?=
+              (?: (?!\2) [^@\n] )*+ \2                       # with no `@`: empty, a name or a placeholder,
+            | (?: (?!\2) [^@\n] )*+ @ (?: (?!\2) [^@\n] )*+ @   # several `@`: a list of addresses,
+            | (?: (?!\2) [^\s,;<>()\n] )*+ [\s,;<>()]        # spaces, separators, a display name or a comment,
+            | (?: (?!\2) [^@\n] )*+ @ (?: (?!\2) [^.@\n] )*+ \2   # a domain without a dot,
+            | (?i: no [-_.+]? reply | do [-_.+]? not [-_.+]? reply ) @   # a no-reply mailbox,
+            | (?: (?!\2) [^@\n] )*+ @ (?i: users \. noreply \. (?: github | gitlab ) \. com ) \2   # a GitHub or GitLab no-reply address,
+            | (?: (?!\2) [^@\n] )*+ @ (?i: github \. com ) \2   # a GitHub address,
+            | (?: (?!\2) [^@\n] )*+ @ (?: (?: (?!\2) [^.@\n] )*+ \. )*?   # or a domain that is, or ends with,
+              (?i: example (?: \. (?: com | net | org ) )? | invalid | test | localhost | local ) \2   # a reserved or placeholder name (RFC 2606, RFC 6762),
+          )
+          (?: (?!\2) [^\\\n] )*+ \2                          # up to its closing quote,
+          (?! \h* (?: ["'+%] | \. ) )                        # and not part of an expression: another string, `+`, `%` or a method call
+      # The `[project]` table of a `pyproject.toml` declaring no email at all
+      - patterns:
+          - pattern-regex: |-
+              (?mx)                                          # m: `^` at each line, x: ignore spaces and `#` comments
+              ^ \h* \[ \h* (?: project | "project" | 'project' ) \h* \]   # the `[project]` table header, in any TOML quoting
+          - pattern-not-regex: |-
+              (?msx)                                         # m: `^` at each line, s: `.` matches newlines, x: ignore spaces and `#` comments
+              \A (?= .*? ^                                   # a file with, on a line,
+                     (?> [^\#\n"'] | """ (?: [^"\\\n] | \\. | "(?!"") )*+ """ | """ | ''' (?: [^'\\\n] | \\. | '(?!'') )*+ ''' | ''' | " (?: [^"\\\n] | \\. )*+ " | ' (?: [^'\\\n] | \\. )*+ ' | ' [^'\n]*? \\ ' )*?   # past code and strings but no comment,
+                     (?<![\w-])
+                     (["']?) email \1 \h* =                  # an `email` key, possibly quoted,
+                   | .*? ^ \h* dynamic \h* = [^\]]*?         # or with dynamic
+                     ["'] (?: authors | maintainers ) ["'] ) # authors or maintainers,
+              .* \z                                          # matched as a whole
+      # The `octoprint_setuptools` helper called without `mail`
+      - patterns:
+          - pattern-regex: |-
+              (?mx)                                          # m: `^` at each line, x: ignore spaces and `#` comments
+              ^ (?> [^\#\n"'] | """ (?: [^"\\\n] | \\. | "(?!"") )*+ """ | """ | ''' (?: [^'\\\n] | \\. | '(?!'') )*+ ''' | ''' | " (?: [^"\\\n] | \\. )*+ " | ' (?: [^'\\\n] | \\. )*+ ' | ' [^'\n]*? \\ ' )*?   # on a line, past code and strings but no comment,
+              (?<![\w.]) (?: octoprint_setuptools \. )?
+              \K create_plugin_setup_parameters \h* \(       # a call to the helper
+          - pattern-not-regex: |-
+              (?msx)                                         # m: `^` at each line, s: `.` matches newlines, x: ignore spaces and `#` comments
+              \A (?= .*? ^                                   # a file with, on a line,
+                     (?> [^\#\n"'] | """ (?: [^"\\\n] | \\. | "(?!"") )*+ """ | """ | ''' (?: [^'\\\n] | \\. | '(?!'') )*+ ''' | ''' | " (?: [^"\\\n] | \\. )*+ " | ' (?: [^'\\\n] | \\. )*+ ' | ' [^'\n]*? \\ ' )*?   # past code and strings but no comment,
+                     (?<![\w-])
+                     (["']?) mail \1 \h* [=:] )              # a `mail` argument or dictionary key,
+              .* \z                                          # matched as a whole
+      # The plugin entry point of a legacy `setup.py` calling `setuptools` without
+      # `author_email` or `maintainer_email`
+      - patterns:
+          - pattern-regex: |-
+              (?mx)                                          # m: `^` at each line, x: ignore spaces and `#` comments
+              ^ (?> [^\#\n"'] | """ (?: [^"\\\n] | \\. | "(?!"") )*+ """ | """ | ''' (?: [^'\\\n] | \\. | '(?!'') )*+ ''' | ''' | " (?: [^"\\\n] | \\. )*+ " | ' (?: [^'\\\n] | \\. )*+ ' | ' [^'\n]*? \\ ' )*?   # on a line, past code and strings but no comment,
+              \K ["'] octoprint\.plugin ["']                 # the entry point group
+              (?= \h* : )                                    # as a dictionary key, which leaves out the tables of `pyproject.toml`
+          - pattern-not-regex: |-
+              (?msx)                                         # m: `^` at each line, s: `.` matches newlines, x: ignore spaces and `#` comments
+              \A (?= .*? ^                                   # a file with, on a line,
+                     (?> [^\#\n"'] | """ (?: [^"\\\n] | \\. | "(?!"") )*+ """ | """ | ''' (?: [^'\\\n] | \\. | '(?!'') )*+ ''' | ''' | " (?: [^"\\\n] | \\. )*+ " | ' (?: [^'\\\n] | \\. )*+ ' | ' [^'\n]*? \\ ' )*?   # past code and strings but no comment,
+                     (?<![\w-])
+                     (["']?) (?: author_email | maintainer_email ) \1 \h* [=:] )   # an `author_email` or `maintainer_email` argument or key,
+              .* \z                                          # matched as a whole
+    paths:
+      include:
+        - pyproject.toml
+        - setup.py
+    metadata:
+      type: quality
+      suggestion: |
+        Declare a usable email address for each author. In `pyproject.toml`, give it as `email` of the author's entry in `authors` (or `maintainers`):
+        ```toml
+        [project]
+        authors = [
+            {name = "John Doe", email = "john.doe@example.com"},
+        ]
+        ```
+        With several authors, give each one their own entry. An author who doesn't want to share an address can be listed without `email`, as at least one of them has one:
+        ```toml
+        [project]
+        authors = [
+            {name = "John Doe", email = "john.doe@example.com"},
+            {name = "John Smith", email = "john.smith@example.com"},
+            {name = "Alex Roe"},
+        ]
+        ```
+        In a legacy `setup.py`, `plugin_author_email` takes a single address:
+        ```python
+        plugin_author_email = "john.doe@example.com"
+        ```
+        To list several authors with their own addresses, migrate the plugin to `pyproject.toml`.
+  - id: QLT-PKG-0008
     message: >
       OctoPrint should not be declared as a dependency, as installing the plugin risks
       inadvertently updating the installed OctoPrint version.
@@ -147,7 +326,7 @@ rules:
         instead (see https://plugins.octoprint.org/help/registering/). If `setup.py` needs
         OctoPrint at build time to import `octoprint_setuptools`, migrate to pyproject.toml
         packaging (see https://docs.octoprint.org/en/dev/plugins/migration_pyproject_toml.html).
-  - id: QLT-PKG-0008
+  - id: QLT-PKG-0009
     message: >
       OctoPrint should not be declared as a dependency, as installing the plugin risks
       inadvertently updating the installed OctoPrint version.
@@ -167,3 +346,33 @@ rules:
         Remove OctoPrint from the dependencies. To restrict the OctoPrint versions the plugin
         supports, list them under `compatibility.octoprint` in its Plugin Repository entry
         instead (see https://plugins.octoprint.org/help/registering/).
+  - id: QLT-PKG-0010
+    message: >
+      A dependency is pinned to an exact version. This is discouraged, because it increases
+      the risk of conflicts with OctoPrint or other plugins.
+    languages: [generic]
+    severity: MEDIUM
+    pattern-regex: |-
+      (?mx)                                              # m: `^` at each line, x: ignore spaces and `#` comments
+      (?:
+          ^ \h* \[ \h* (?: project | "project" | 'project' ) \h* \] \N*+   # in `pyproject.toml`, the `[project]` table
+          (?: \R (?! \h* \[ ) \N*+ )*?                   # with, before the next table,
+          \R \h* (["']?) dependencies \1 \h* = \h* \[    # the `dependencies` list,
+        | ^ (?> [^\#\n"'] | """ (?: [^"\\\n] | \\. | "(?!"") )*+ """ | """ | ''' (?: [^'\\\n] | \\. | '(?!'') )*+ ''' | ''' | " (?: [^"\\\n] | \\. )*+ " | ' (?: [^'\\\n] | \\. )*+ ' | ' [^'\n]*? \\ ' )*?   # or in `setup.py`, on a line, past code and strings but no comment,
+          (?<![\w-]) (["']?) (?: plugin_requires | install_requires ) \2 \h* [=:] \h* \[   # the `plugin_requires` or `install_requires` list,
+        | (?<= ["'] ) \G                                 # or right after a previous finding in the same list
+      )
+      (?> " (?: [^"\\\n] | \\. )* " | ' (?: [^'\\\n] | \\. )* ' | \# \N* | [^\]"'\#] )*?   # past other items and comments,
+      \K [rRuU]? (["'])                                  # an item
+      \h* (?! (?i: octoprint ) (?! [\w.-] ) )            # for a package other than OctoPrint itself,
+      [A-Za-z0-9] [\w.-]* \h* (?: \[ [^\]"'\n]* \] )?    # with a name and optional extras,
+      (?= (?: (?!\3) [^;@\n] )*? (?<! [<>!~=] ) ===? \h* [\w.+!-]++ (?! \* ) )   # whose specifier (not a marker or URL) has an exact `==` or `===` clause,
+      (?: (?!\3) [^\\\n] | \\. )* \3                     # up to its closing quote
+    paths:
+      include:
+        - pyproject.toml
+        - setup.py
+    metadata:
+      type: quality
+      suggestion: >
+        Use a version range instead, e.g. `pkg>=1.2,<2` or `pkg~=1.2`.

@@ -4,12 +4,13 @@ Analyzers run first in the generator pipeline, producing analysis results
 (e.g., class hierarchy) that processors then use to generate Semgrep rules.
 """
 
-from .base import Analyzer
+from octoscanner.generator.pipeline_step import PipelineStep
+
 from .python import PythonAnalyzer
 
-ANALYZERS: list[Analyzer] = [
+ANALYZERS: list[PipelineStep] = [
     PythonAnalyzer(),
 ]
-"""Ordered list of pipeline analyzers, executed sequentially."""
+"""Pipeline analyzers, in the order they must run."""
 
 __all__ = ["ANALYZERS"]

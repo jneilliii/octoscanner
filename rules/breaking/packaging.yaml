@@ -1,0 +1,152 @@
+# Octoscanner breaking rules: packaging
+# Handwritten rules
+
+rules:
+  - id: BRK-PKG-0001
+    message: >
+      `pyproject.toml` does not declare an OctoPrint plugin entry-point. Without
+      `[project.entry-points."octoprint.plugin"]`, OctoPrint cannot discover or
+      load the plugin.
+    languages: [generic]
+    severity: CRITICAL
+    patterns:
+      # The `[project]` table header, so that only migrated plugins are checked
+      - pattern-regex: |-
+          (?mx)                                        # m: `^` at each line, x: ignore spaces and `#` comments
+          ^ \h* \[ \h* (?: project | "project" | 'project' ) \h* \]   # the `[project]` table header, in any TOML quoting
+      # Leave out files declaring the entry-point group, or leaving the entry points to
+      # `setup.py` through `dynamic`
+      - pattern-not-regex: |-
+          (?msx)                                       # m: `^` at each line, s: `.` matches newlines, x: ignore spaces and `#` comments
+          \A (?= .*? ^ [^\#\n]*?                       # a file with, on a line not commented out before it,
+                 (["']) octoprint\.plugin \1           # the group name quoted as TOML requires because of its dot,
+               | .*? ^ \h* dynamic \h* = [^\]]*?       # or with dynamic
+                 ["'] entry-points ["'] )              # entry points,
+          .* \z                                        # matched as a whole
+    paths:
+      include:
+        - pyproject.toml
+    metadata:
+      type: breaking
+      suggestion: |
+        Add the entry-point to `pyproject.toml`:
+        ```toml
+        [project.entry-points."octoprint.plugin"]
+        your_plugin_id = "octoprint_your_plugin"
+        ```
+  - id: BRK-PKG-0002
+    message: >
+      `project.license` is declared as a TOML table, which setuptools deprecated in version
+      77.0.0. Once a setuptools release removes it (currently due 2027-02-18), the plugin can
+      no longer be built and installed on Python 3.9 or later.
+    languages: [generic]
+    severity: CRITICAL
+    pattern-either:
+      # A `license` key of the `[project]` table holding an inline table, or used as a
+      # dotted key, e.g. `license = {text = "MIT"}` or `license.file = "LICENSE"`
+      - pattern-regex: |-
+          (?mx)                                        # m: `^` and `$` at each line, x: ignore spaces and `#` comments
+          ^ \h* \[ \h* (?: project | "project" | 'project' ) \h* \] \N*+   # the `[project]` table header,
+          (?> \R (?! \h* \[ \[? (?: [^\[\]\n"'] | " [^"\n]* " | ' [^'\n]* ' )*+ \] \]? \h* (?: \# \N* )? \r? $ ) \N*+ )*?   # then, before the next table header,
+          \R \h* \K (["']?) license \1                 # a `license` key, possibly quoted,
+          \h* (?: = \h* \{ | \. )                      # holding an inline table, or followed by a dotted key
+      # The `[project.license]` table
+      - pattern-regex: |-
+          (?mx)                                        # m: `^` at each line, x: ignore spaces and `#` comments
+          ^ \h* \K \[ \h* (?: project | "project" | 'project' ) \h* \.
+          \h* (?: license | "license" | 'license' ) \h* \]   # the `[project.license]` table header, in any TOML quoting
+      # `project.license` defined in the root table, before any table header: as a dotted
+      # key, or inside a `project` inline table
+      - pattern-regex: |-
+          (?mx)                                        # m: `^` and `$` at each line, x: ignore spaces and `#` comments
+          \A (?> (?! \h* \[ \[? (?: [^\[\]\n"'] | " [^"\n]* " | ' [^'\n]* ' )*+ \] \]? \h* (?: \# \N* )? \r? $ ) \N*+ \R )*? \h* \K   # on a line of the root table,
+          (?:
+              (["']?) project \1 \h* \. \h* (["']?) license \2   # a dotted `project.license` key
+            | (["']?) project \3 \h* = \h* \{ (?: [^\n]*? [{,] )? \h* (["']?) license \4   # or a `license` key of a `project` inline table
+          )
+          \h* (?: = \h* \{ | \. )                      # holding an inline table, or followed by a dotted key
+    paths:
+      include:
+        - pyproject.toml
+    metadata:
+      type: breaking
+      suggestion: |
+        List `license` in `dynamic`:
+        ```toml
+        [project]
+        dynamic = ["license"]
+        ```
+        And set it in `setup.py`:
+        ```python
+        import setuptools
+
+        setuptools.setup(license="AGPL-3.0-or-later")
+        ```
+  - id: BRK-PKG-0003
+    message: >
+      A version specifier lacks the comma between its clauses, e.g. `>=1.0<2.0` instead of
+      `>=1.0,<2.0`. setuptools and pip reject it, so the plugin can't be built and installed.
+    languages: [generic]
+    severity: CRITICAL
+    patterns:
+      - pattern-either:
+          # In `pyproject.toml` or `setup.py`: a string holding a requirement, or just a
+          # version specifier (e.g. `requires-python`, `python_requires`)
+          - pattern-regex: |-
+              (?mx)                                    # m: `^` at each line, x: ignore spaces and `#` comments
+              (?: ^ | \G )                             # at line start (or after a previous finding on the line),
+              (?> [^\#\n"'] | """ (?: [^"\\\n] | \\. | "(?!"") )*+ """ | """ | ''' (?: [^'\\\n] | \\. | '(?!'') )*+ ''' | ''' | " (?: [^"\\\n] | \\. )*+ " | ' (?: [^'\\\n] | \\. )*+ ' | ' [^'\n]*? \\ ' )*?   # past code and strings but no comment,
+              \K [rRuU]? (["'])                        # a string
+              \h* (?: [A-Za-z0-9] [\w.-]* \h* (?: \[ [^\]"'\n]* \] \h* )? \(? \h* )?   # with an optional project name, extras and parenthesis,
+              (?: (?: === \h* [^\s,;)"'\#]*+ | (?: ==(?!=) | [!~<>]= | [<>] ) \h* v? (?: [0-9]+ ! )? [0-9] [\w.*+-]*+ ) \h* , \h* )*   # then version clauses separated by commas,
+              (?: === \h* [^\s,;)"'\#]*+ | (?: ==(?!=) | [!~<>]= | [<>] ) \h* v? (?: [0-9]+ ! )? [0-9] [\w.*+-]*+ ) \h*   # a version clause
+              (?: === \h* [^\s,;)"'\#]*+ | (?: ==(?!=) | [!~<>]= | [<>] ) \h* v? (?: [0-9]+ ! )? [0-9] [\w.*+-]*+ )   # directly followed by another one, without a comma,
+              (?: \h* (?: , \h* )? (?: === \h* [^\s,;)"'\#]*+ | (?: ==(?!=) | [!~<>]= | [<>] ) \h* v? (?: [0-9]+ ! )? [0-9] [\w.*+-]*+ ) )*   # then any other clauses,
+              (?: \h* , )? \h* \)?                     # an optional trailing comma and parenthesis,
+              (?: \h* ; (?: (?!\1) [^\n] )* | \h+ \# (?: (?!\1) [^\n] )* )?   # an optional environment marker or comment,
+              \h* \1                                   # up to the closing quote
+          # In `setup.cfg`: an unquoted requirement or version specifier of the `[options]`
+          # or `[options.extras_require]` section, on a key line or a continuation line
+          - pattern-regex: |-
+              (?mx)                                    # m: `^` and `$` at each line, x: ignore spaces and `#` comments
+              (?:
+                  ^ \[ (?: options | options\.extras_require ) \] \N*   # the section header,
+                | (?<= \N ) \G                         # or the end of a previous finding in the section,
+              )
+              (?> \R (?! \[ ) \N*+ )*?                 # then, before the next section,
+              \R (?: [\w.-]+ \h* [=:] )? \h* \K        # on a line, after its key if any,
+              (?: [A-Za-z0-9] [\w.-]* \h* (?: \[ [^\]\n]* \] \h* )? \(? \h* )?   # an optional project name, extras and parenthesis,
+              (?: (?: === \h* [^\s,;)\#]*+ | (?: ==(?!=) | [!~<>]= | [<>] ) \h* v? (?: [0-9]+ ! )? [0-9] [\w.*+-]*+ ) \h* , \h* )*   # then version clauses separated by commas,
+              (?: === \h* [^\s,;)\#]*+ | (?: ==(?!=) | [!~<>]= | [<>] ) \h* v? (?: [0-9]+ ! )? [0-9] [\w.*+-]*+ ) \h*   # a version clause
+              (?: === \h* [^\s,;)\#]*+ | (?: ==(?!=) | [!~<>]= | [<>] ) \h* v? (?: [0-9]+ ! )? [0-9] [\w.*+-]*+ )   # directly followed by another one, without a comma,
+              (?: \h* (?: , \h* )? (?: === \h* [^\s,;)\#]*+ | (?: ==(?!=) | [!~<>]= | [<>] ) \h* v? (?: [0-9]+ ! )? [0-9] [\w.*+-]*+ ) )*   # then any other clauses,
+              (?: \h* , )? \h* \)?                     # an optional trailing comma and parenthesis,
+              (?: \h* ; \N* | \h+ \# \N* )?            # an optional environment marker or comment,
+              \h* \r? $                                # up to the end of the line
+      # Leave out every table of `pyproject.toml` and section of `setup.cfg` other than
+      # `[project...]`, `[build-system]`, `[options]` and `[options.extras_require]`
+      - pattern-not-regex: |-
+          (?mx)                                        # m: `^` and `$` at each line, x: ignore spaces and `#` comments
+          ^ \[ \[? \h*                                 # a table or section header
+          (?! (?: project | "project" | 'project' ) \h* [\].]
+            | (?: build-system | "build-system" | 'build-system' ) \h* \]
+            | options \] | options\.extras_require \] )   # other than the scanned ones,
+          (?= [\w"'] ) (?: [\w.\-: ] | " [^"\n<>=,]* " | ' [^'\n<>=,]* ' )++ \] \]? \h* (?: \# \N* )? \r? $   # (quoted parts can't hold a requirement)
+          (?: \R (?! \[ \[? \h* (?= [\w"'] ) (?: [\w.\-: ] | " [^"\n<>=,]* " | ' [^'\n<>=,]* ' )++ \] \]? \h* (?: \# \N* )? \r? $ ) \N* )*   # with its lines, up to the next header
+      # Leave out `tests_require`
+      - pattern-not-regex: |-
+          (?mx)                                        # m: `^` at each line, x: ignore spaces and `#` comments
+          (?<! [\w-] ) ["']? tests_require ["']? \h* [=:] \h*   # in `setup.py`, the `tests_require` argument or key with
+          (?: \[ (?> " (?: [^"\\\n] | \\. )* " | ' (?: [^'\\\n] | \\. )* ' | \# \N* | [^\]"'\#] )* \]   # a list (with any comments),
+            | " (?: [^"\\\n] | \\. )* " | ' (?: [^'\\\n] | \\. )* ' )   # or a single string,
+          | ^ tests_require \h* [=:] \N*               # or in `setup.cfg`, the option
+            (?: \R (?: [ \t]+ \N* | [\#;] \N* | \h* (?= \R ) ) )*   # with its continuation, comment and blank lines
+    paths:
+      include:
+        - pyproject.toml
+        - setup.py
+        - setup.cfg
+    metadata:
+      type: breaking
+      suggestion: >
+        Separate the clauses with a comma, e.g. `>=1.0,<2.0`.

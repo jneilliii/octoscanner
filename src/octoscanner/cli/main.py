@@ -6,8 +6,11 @@ from datetime import datetime
 from pathlib import Path
 
 from octoscanner import PLUGINS_SRC_DIR
+from octoscanner.report import print_error_json
+from octoscanner.scanning import ENGINES
 
 from .commands import cmd_download_octoprint, cmd_download_plugins, cmd_generate, cmd_scan
+from .exit_codes import ExitCode
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -111,7 +114,12 @@ def main(argv: list[str] | None = None) -> None:
     )
 
     # --- scan sub-command ---
-    scan_parser = sub.add_parser("scan", help="Scan a plugin directory")
+    scan_parser = sub.add_parser(
+        "scan",
+        help="Scan a plugin directory",
+        epilog="exit codes:\n" + "\n".join(f"  {code.value}  {code.description}" for code in ExitCode),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
     scan_parser.set_defaults(func=cmd_scan)
     scan_parser.add_argument("plugin_paths", nargs="+", type=Path, help="Path(s) to the plugin folder(s)")
     scan_parser.add_argument(
@@ -122,7 +130,7 @@ def main(argv: list[str] | None = None) -> None:
         metavar="PATH",
         help=(
             "Scan only with these rules. Accepts subdirectories or YAML files under the rules directory "
-            "(e.g. -r breaking -r deprecation/python_deprecation.yaml)"
+            "(e.g. -r breaking -r deprecation/python_symbols.yaml)"
         ),
     )
     scan_parser.add_argument(
@@ -136,6 +144,11 @@ def main(argv: list[str] | None = None) -> None:
         "--no-color",
         action="store_true",
         help="Disable colored output",
+    )
+    scan_parser.add_argument(
+        "--no-update-check",
+        action="store_true",
+        help="Don't check whether a newer octoscanner is available",
     )
     scan_parser.add_argument(
         "--exclude",
@@ -154,12 +167,16 @@ def main(argv: list[str] | None = None) -> None:
         action="append",
         default=[],
         metavar="RULE_ID",
-        help="Skip this rule ID (e.g. --exclude-rule DEP-0001 --exclude-rule REM-0001)",
+        help="Skip this rule ID (e.g. --exclude-rule DEP-PY-SYM-0001 --exclude-rule BRK-PY-SYM-0001)",
     )
     scan_parser.add_argument(
-        "--use-opengrep",
-        action="store_true",
-        help="Use opengrep instead of semgrep (must be installed separately)",
+        "--engine",
+        choices=list(ENGINES),
+        default=None,
+        help=(
+            "Scan engine to use (default: the first one installed, trying opengrep first). "
+            "Opengrep is usually much faster than semgrep, but must be installed separately"
+        ),
     )
 
     args = parser.parse_args(argv)
@@ -167,5 +184,8 @@ def main(argv: list[str] | None = None) -> None:
     try:
         args.func(args)
     except Exception as exc:
-        print(f"Error: {exc}", file=sys.stderr)
-        raise SystemExit(1) from exc
+        if getattr(args, "format", None) == "json":
+            print_error_json(exc)
+        else:
+            print(f"Error: {exc}", file=sys.stderr)
+        raise SystemExit(ExitCode.ERROR) from exc

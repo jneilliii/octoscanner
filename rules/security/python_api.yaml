@@ -1,0 +1,365 @@
+# Octoscanner security rules: Python API
+# Handwritten rules
+
+# Calls that control the printer, change the settings or change the files
+_state_change_patterns: &state_change_patterns
+  # Printer control, e.g. `self._printer.commands("G28")`
+  - patterns:
+      - pattern-either:
+          - pattern: self._printer.$METHOD(...)
+          - pattern: self.$PLUGIN._printer.$METHOD(...)
+      - metavariable-regex:
+          metavariable: $METHOD
+          regex: |-
+            (?x)
+            ^ (?: commands | script | jog | home | extrude | change_tool | set_temperature (?: _offset )?
+                | feed_rate | flow_rate | emergency_stop | connect | disconnect | select_file | unselect_file
+                | set_job (?: _on_hold )? | start_print | pause_print | resume_print | toggle_pause_print
+                | cancel_print ) $
+  # Settings changes, e.g. `self._settings.set(["key"], value)`
+  - patterns:
+      - pattern-either:
+          - pattern: self._settings.$METHOD(...)
+          - pattern: self.$PLUGIN._settings.$METHOD(...)
+      - metavariable-regex:
+          metavariable: $METHOD
+          regex: ^(?:(?:global_)?(?:set(?:_boolean|_int|_float|Boolean|Int|Float)?|remove)|save)$
+  - pattern: self.on_settings_save(...)
+  # Printer and slicing profile changes, e.g. `self._printer_profile_manager.save(profile)`
+  - patterns:
+      - pattern: self._printer_profile_manager.$METHOD(...)
+      - metavariable-regex:
+          metavariable: $METHOD
+          regex: ^(?:save|remove|set_default)$
+  - patterns:
+      - pattern: self._slicing_manager.$METHOD(...)
+      - metavariable-regex:
+          metavariable: $METHOD
+          regex: ^(?:save|delete|set_default)_profile$
+  # File changes, e.g. `self._file_manager.remove_file("local", path)`
+  - patterns:
+      - pattern-either:
+          - pattern: self._file_manager.$METHOD(...)
+          - pattern: self.$PLUGIN._file_manager.$METHOD(...)
+      - metavariable-regex:
+          metavariable: $METHOD
+          regex: ^(?:add|remove|copy|move)_(?:file|folder)$
+
+rules:
+  - id: SEC-PY-API-0001
+    message: >
+      Plugin implements `SimpleApiPlugin` but does not override `is_api_protected()`.
+      Until OctoPrint 2.1.0, the default implementation returns `False`, allowing
+      unauthenticated access to `SimpleApi` endpoints.
+    languages: [python]
+    severity: CRITICAL
+    patterns:
+      - pattern-either:
+          - pattern: |
+              class $CLASS(..., octoprint.plugin.SimpleApiPlugin, ...):
+                  ...
+          - pattern: |
+              class $CLASS(..., SimpleApiPlugin, ...):
+                  ...
+      - pattern-not: |
+          class $CLASS(...):
+              ...
+              def is_api_protected(self, ...):
+                  ...
+              ...
+    metadata:
+      type: security
+      since: 1.11.2
+      suggestion: >
+        Override `is_api_protected()` to explicitly return `True`. Note that this only
+        controls authentication; you should also verify permissions explicitly in
+        each API handler (e.g. `Permissions.PLUGIN_MYPLUGIN_ACCESS`).
+  - id: SEC-PY-API-0002
+    message: >
+      Plugin implements `is_api_protected()` but explicitly returns `False`, leaving
+      `SimpleApi` endpoints accessible without authentication.
+    languages: [python]
+    severity: CRITICAL
+    patterns:
+      - pattern-either:
+          - pattern: |
+              class $CLASS(..., octoprint.plugin.SimpleApiPlugin, ...):
+                  ...
+                  def is_api_protected(self, ...):
+                      ...
+                      return False
+                  ...
+          - pattern: |
+              class $CLASS(..., SimpleApiPlugin, ...):
+                  ...
+                  def is_api_protected(self, ...):
+                      ...
+                      return False
+                  ...
+    metadata:
+      type: security
+      since: 1.11.2
+      suggestion: >
+        Ensure this is intentional. Consider returning `True` and adding explicit
+        permission checks in each API handler.
+  - id: SEC-PY-API-0003
+    message: >
+      Plugin implements `is_blueprint_protected()` but explicitly returns `False`,
+      leaving the blueprint's dynamic endpoints accessible without authentication.
+    languages: [python]
+    severity: CRITICAL
+    patterns:
+      - pattern-either:
+          - pattern: |
+              class $CLASS(..., octoprint.plugin.BlueprintPlugin, ...):
+                  ...
+                  def is_blueprint_protected(self, ...):
+                      ...
+                      return False
+                  ...
+          - pattern: |
+              class $CLASS(..., BlueprintPlugin, ...):
+                  ...
+                  def is_blueprint_protected(self, ...):
+                      ...
+                      return False
+                  ...
+    metadata:
+      type: security
+      since: 1.2.0
+      suggestion: >
+        Ensure this is intentional. Consider returning `True` and adding explicit
+        permission checks in each endpoint handler (e.g. `Permissions.PLUGIN_MYPLUGIN_ACCESS`).
+  - id: SEC-PY-API-0004
+    message: >
+      Plugin implements `BlueprintPlugin` but does not override
+      `is_blueprint_csrf_protected()`. Until OctoPrint 2.0.0, the default
+      implementation returns `False`, leaving the blueprint's endpoints
+      exposed to CSRF attacks.
+    languages: [python]
+    severity: CRITICAL
+    patterns:
+      - pattern-either:
+          - pattern: |
+              class $CLASS(..., octoprint.plugin.BlueprintPlugin, ...):
+                  ...
+          - pattern: |
+              class $CLASS(..., BlueprintPlugin, ...):
+                  ...
+      - pattern-not: |
+          class $CLASS(...):
+              ...
+              def is_blueprint_csrf_protected(self, ...):
+                  ...
+              ...
+    metadata:
+      type: security
+      since: 1.8.3
+      suggestion: >
+        Override `is_blueprint_csrf_protected()` to return `True` and exempt only
+        the endpoints that must not use CSRF protection via the
+        `@octoprint.plugin.BlueprintPlugin.csrf_exempt()` decorator.
+  - id: SEC-PY-API-0005
+    message: >
+      Plugin implements `is_blueprint_csrf_protected()` but explicitly returns
+      `False`, leaving the blueprint's endpoints exposed to CSRF attacks.
+    languages: [python]
+    severity: CRITICAL
+    patterns:
+      - pattern-either:
+          - pattern: |
+              class $CLASS(..., octoprint.plugin.BlueprintPlugin, ...):
+                  ...
+                  def is_blueprint_csrf_protected(self, ...):
+                      ...
+                      return False
+                  ...
+          - pattern: |
+              class $CLASS(..., BlueprintPlugin, ...):
+                  ...
+                  def is_blueprint_csrf_protected(self, ...):
+                      ...
+                      return False
+                  ...
+    metadata:
+      type: security
+      since: 1.8.3
+      suggestion: >
+        Return `True` and exempt only the endpoints that genuinely cannot use CSRF
+        protection via the `@octoprint.plugin.BlueprintPlugin.csrf_exempt()` decorator.
+  - id: SEC-PY-API-0006
+    message: >
+      Endpoint exempted from CSRF protection via `BlueprintPlugin.csrf_exempt()`.
+      Ensure that the exemption is necessary and that the endpoint uses an
+      alternative anti-CSRF mechanism (e.g. token in header).
+    languages: [python]
+    severity: CRITICAL
+    pattern-either:
+      - pattern: "@octoprint.plugin.BlueprintPlugin.csrf_exempt()"
+      - pattern: "@BlueprintPlugin.csrf_exempt()"
+    metadata:
+      type: security
+      since: 1.8.3
+      suggestion: >
+        Remove the decorator if not strictly required. Otherwise, document why
+        the endpoint cannot use CSRF protection and ensure another anti-CSRF
+        mechanism is in place.
+  - id: SEC-PY-API-0007
+    message: >
+      HTTP route registered with an OctoPrint-shipped handler that supports an
+      `access_validation` kwarg, but no `access_validation` is passed. Routes
+      registered this way (e.g. via the `octoprint.server.http.routes` hook)
+      have no authentication and no CSRF protection by default, so any client
+      - including unauthenticated remote attackers - can reach the handler.
+    languages: [python]
+    severity: CRITICAL
+    patterns:
+      # Anchor on a route tuple `(path, HandlerClass, kwargs)` whose handler is
+      # one of the OctoPrint-shipped handlers that natively support an
+      # `access_validation` kwarg (see `octoprint.server.util.tornado`).
+      - pattern-either:
+          - pattern: ($P, LargeResponseHandler, $K)
+          - pattern: ($P, UrlProxyHandler, $K)
+          - pattern: ($P, UrlForwardHandler, $K)
+          - pattern: ($P, StaticDataHandler, $K)
+          - pattern: ($P, GeneratingDataHandler, $K)
+          - pattern: ($P, WebcamSnapshotHandler, $K)
+          - pattern: ($P, DeprecatedEndpointHandler, $K)
+          - pattern: ($P, StaticZipBundleHandler, $K)
+          - pattern: ($P, DynamicZipBundleHandler, $K)
+          - pattern: ($P, SystemInfoBundleHandler, $K)
+      # Exclude routes that already pass an `access_validation` handler kwarg,
+      # in either dict-literal or `dict(...)` form.
+      - metavariable-pattern:
+          metavariable: $K
+          patterns:
+            - pattern-not: |
+                {..., "access_validation": ..., ...}
+            - pattern-not: |
+                dict(..., access_validation=..., ...)
+    metadata:
+      type: security
+      since: 1.2.0
+      suggestion: >
+        Pass an `access_validation` callable in the handler kwargs, typically
+        built via `octoprint.server.util.tornado.access_validation_factory(app,
+        validator, *permissions)` with a validator from
+        `octoprint.server.util.flask` (e.g. `permission_validator` or
+        `permission_and_fresh_credentials_validator`). If the route is
+        intentionally public (e.g. serving static plugin assets), document the
+        decision explicitly.
+  - id: SEC-PY-API-0008
+    message: >
+      This API handler controls the printer, changes the settings or changes the files without
+      checking the user's permissions, so any logged-in user, even one with read-only access, can
+      make it do so.
+    languages: [python]
+    severity: CRITICAL
+    patterns:
+      - pattern-either:
+          # A command or GET request of a `SimpleApiPlugin`, unless only admins can send them
+          - patterns:
+              - pattern: |
+                  def $HANDLER(...):
+                    $...BODY
+              - metavariable-regex:
+                  metavariable: $HANDLER
+                  regex: ^on_api_(?:command|get)$
+              - pattern-not-inside: |
+                  class $CLASS(...):
+                    ...
+                    def is_api_adminonly(...):
+                      ...
+                      return True
+                    ...
+          # An endpoint of a `BlueprintPlugin`
+          - pattern: |
+              @octoprint.plugin.BlueprintPlugin.route(...)
+              def $HANDLER(...):
+                $...BODY
+      # That controls the printer, changes the settings or changes the files
+      - metavariable-pattern:
+          metavariable: $...BODY
+          pattern-either: *state_change_patterns
+      # Without checking permissions in its body
+      - metavariable-regex:
+          metavariable: $...BODY
+          regex: |-
+            (?six)
+            ^ (?! .*?
+                (?: permission              # e.g. `Permissions.CONTROL`, `self._has_permission()`
+                  | \.can \(                # e.g. `admin_permission.can()`
+                  | \.require \(
+                  | abort \( \s* 40[13]     # `abort(403)`
+                  | admin                   # e.g. `current_user.is_admin`
+                  | current_user
+                )
+            )
+      # Or in its decorators, e.g. `@Permissions.CONTROL.require(403)`
+      - pattern-not: |
+          @$PERMISSION.require(...)
+          def $HANDLER(...):
+            ...
+      # Or in a decorator of its own, e.g. `@admin_required` or `@check_permission("control")`
+      - pattern-not-regex: |-
+          (?ix)
+          @ [\w.]* (?: permission | admin ) \w* \b [^\n]* \n    # the decorator
+          (?: [ \t]* @ [^\n]* \n )*                           # other decorators
+          [ \t]* (?: async [ \t]+ )? def [ \t]+ \w+           # up to the handler's name
+      - focus-metavariable: $HANDLER
+    metadata:
+      type: security
+      since: 1.4.0
+      suggestion: >
+        Check the permission that the action needs before performing it, e.g.
+        `if not Permissions.CONTROL.can(): abort(403)`, or decorate the endpoint with
+        `@Permissions.CONTROL.require(403)`. For actions specific to the plugin, add a permission
+        through the `octoprint.access.permissions` hook and check that one. If only admins should
+        use a `SimpleApiPlugin`, return `True` from `is_api_adminonly()` instead. See
+        https://docs.octoprint.org/en/dev/plugins/hooks.html#sec-plugins-hook-permissions.
+  - id: SEC-PY-API-0009
+    message: >
+      This GET endpoint changes state. Operations that change state must use a method other than
+      GET, such as POST, otherwise they are vulnerable to CSRF attacks.
+    languages: [python]
+    severity: CRITICAL
+    patterns:
+      - pattern-either:
+          # The GET requests of a `SimpleApiPlugin`
+          - patterns:
+              - pattern: |
+                  def $HANDLER(...):
+                    $...BODY
+              - metavariable-regex:
+                  metavariable: $HANDLER
+                  regex: ^on_api_get$
+          # An endpoint of a `BlueprintPlugin` without `methods`, which defaults to GET
+          - patterns:
+              - pattern: |
+                  @octoprint.plugin.BlueprintPlugin.route(...)
+                  def $HANDLER(...):
+                    $...BODY
+              - pattern-not: |
+                  @octoprint.plugin.BlueprintPlugin.route(..., methods=$METHODS, ...)
+                  def $HANDLER(...):
+                    ...
+          # An endpoint of a `BlueprintPlugin` that accepts only GET
+          - pattern: |
+              @octoprint.plugin.BlueprintPlugin.route(..., methods=["GET"], ...)
+              def $HANDLER(...):
+                $...BODY
+          - pattern: |
+              @octoprint.plugin.BlueprintPlugin.route(..., methods=("GET",), ...)
+              def $HANDLER(...):
+                $...BODY
+      # That controls the printer, changes the settings or changes the files
+      - metavariable-pattern:
+          metavariable: $...BODY
+          pattern-either: *state_change_patterns
+      - focus-metavariable: $HANDLER
+    metadata:
+      type: security
+      since: 1.8.3
+      suggestion: >
+        Make the change through a POST request, e.g. a `SimpleApiPlugin` command or a
+        `BlueprintPlugin` endpoint with `methods=["POST"]`, and keep GET requests read-only.

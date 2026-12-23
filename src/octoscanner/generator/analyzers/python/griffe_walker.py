@@ -6,8 +6,8 @@ import contextlib
 
 import griffe
 
-from octoscanner.generator.models import Deprecation, SymbolKind
-from octoscanner.generator.python_utils import griffe_mod_path
+from .griffe_utils import griffe_class_name, griffe_module_path
+from .models import Deprecation, PythonSymbol, SymbolKind
 
 
 def walk_griffe(
@@ -21,8 +21,7 @@ def walk_griffe(
     class inheritance (class name -> list of base names).
 
     Args:
-        member (griffe.Object): Root Griffe object to walk (typically a
-            ``griffe.Module``).
+        member (griffe.Object): Root Griffe object to walk.
         deprecations (list[Deprecation]): List to populate with detected
             ``Deprecation`` objects to (modified in place).
         class_hierarchy (dict[str, list[str]]): Dict to populate with
@@ -46,18 +45,18 @@ def walk_griffe(
     # Populate deprecations
     if isinstance(member, griffe.Class | griffe.Function) and member.decorators:
         kind = SymbolKind.CLASS if isinstance(member, griffe.Class) else SymbolKind.FUNCTION
-        class_name = member.parent.name if member.parent and member.parent.is_class else None
-        mod_path = griffe_mod_path(member)
+        class_name = griffe_class_name(member)
+        module_path = griffe_module_path(member)
 
-        for dec in member.decorators:
-            path = dec.callable_path
+        for decorator in member.decorators:
+            path = decorator.callable_path
             if path and (
                 path.endswith((".deprecated", ".variable_deprecated")) or path in ("deprecated", "variable_deprecated")
             ):
                 message, since = "", None
                 with contextlib.suppress(Exception):
-                    if isinstance(dec.value, griffe.ExprCall):
-                        for arg in dec.value.arguments:
+                    if isinstance(decorator.value, griffe.ExprCall):
+                        for arg in decorator.value.arguments:
                             if isinstance(arg, griffe.ExprKeyword) and arg.name == "message":
                                 message = str(arg.value).strip("'\"")
                             elif isinstance(arg, griffe.ExprKeyword) and arg.name == "since":
@@ -66,12 +65,9 @@ def walk_griffe(
                                 message = str(arg).strip("'\"")
                 deprecations.append(
                     Deprecation(
-                        member.name,
-                        kind,
-                        str(message) if message else "",
-                        str(since) if since else None,
-                        class_name,
-                        mod_path,
+                        PythonSymbol(member.name, kind, class_name, module_path),
+                        message,
+                        since or None,
                         member.lineno or 0,
                     ),
                 )

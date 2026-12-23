@@ -14,8 +14,7 @@ attribute and the call form are valid::
 Dropping the shim breaks every caller using the call form, but Griffe's
 signature analysis cannot see it: the property's own signature is unchanged,
 and the member may still exist, possibly inherited from a base class. This
-extension records which properties are shim-backed in a source tree, so that
-two OctoPrint versions can be diffed to find the shims that disappeared.
+extension records which properties of a source tree are shim-backed.
 """
 
 from __future__ import annotations
@@ -25,6 +24,8 @@ from typing import Any
 
 import griffe
 from typing_extensions import override
+
+from .griffe_utils import resolve_griffe_object
 
 
 def _resolve_candidates(
@@ -49,19 +50,10 @@ def _resolve_candidates(
     """
     shims = set()
 
-    root_prefix = f"{root_module.path}."
     for module_path, class_name, name, constructor in candidates:
-        if module_path != root_module.path and not module_path.startswith(root_prefix):
-            continue
-
-        relative_path = module_path[len(root_prefix) :]
-        try:
-            module = root_module[relative_path] if relative_path else root_module
-            returned = module.members[constructor.rsplit(".", 1)[-1]]
-            if returned.is_class and "__call__" in returned.all_members:
-                shims.add((module_path, class_name, name))
-        except (KeyError, AttributeError, griffe.GriffeError):
-            continue
+        returned = resolve_griffe_object(root_module, f"{module_path}.{constructor.rsplit('.', 1)[-1]}")
+        if returned is not None and returned.is_class and "__call__" in returned.all_members:
+            shims.add((module_path, class_name, name))
 
     return shims
 
@@ -101,7 +93,7 @@ class _CallableShimASTVisitor(ast.NodeVisitor):
 
     def _visit_function(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
         prev_property = self._current_property
-        is_property = any(ast.unparse(dec) == "property" for dec in node.decorator_list)
+        is_property = any(ast.unparse(decorator) == "property" for decorator in node.decorator_list)
         self._current_property = node.name if is_property and self._current_class else None
         self.generic_visit(node)
         self._current_property = prev_property
@@ -129,7 +121,7 @@ class GriffeCallableShimExtension(griffe.Extension):
 
     Examples:
         >>> ext = GriffeCallableShimExtension()
-        >>> api = griffe.load("pkg", extensions=griffe.Extensions(ext))
+        >>> pkg = griffe.load("pkg", extensions=griffe.Extensions(ext))
         >>> sorted(ext.shims)
         [('pkg.mod', 'C', 'foo')]
 

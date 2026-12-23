@@ -1,6 +1,12 @@
-from importlib.metadata import PackageNotFoundError
-from importlib.metadata import version as _pkg_version
 from pathlib import Path
+
+# Octoscanner version and release date
+__version__ = "0.1.0"
+__release_date__: str | None = None
+
+# Octoscanner repository on GitHub
+REPOSITORY = "jacopotediosi/octoscanner"
+REPOSITORY_DEFAULT_BRANCH = "main"
 
 # OctoPrint versions
 OCTOPRINT_BUGFIX_BRANCH = "bugfix"
@@ -26,18 +32,10 @@ OCTOPRINT_ALL_VERSION_BRANCHES = {
     OCTOPRINT_DEV_VERSION: OCTOPRINT_DEV_BRANCH,
 }
 
-# Plugins repository
-PLUGINS_REPO_URL = "https://plugins.octoprint.org/plugins.json"
+# Plugins index
+PLUGINS_INDEX_URL = "https://plugins.octoprint.org/plugins.json"
 
 # Paths
 OCTOPRINT_SRC_DIR = Path("octoprint_src")
 PLUGINS_SRC_DIR = Path("plugins_src")
 RULES_DIR = Path("rules")
-
-
-def get_version() -> str:
-    """Return the installed octoscanner package version, or ``"0.0.0"`` if unavailable."""
-    try:
-        return _pkg_version("octoscanner")
-    except PackageNotFoundError:
-        return "0.0.0"

@@ -2,29 +2,39 @@
 
 Processors run after analyzers in the generator pipeline, transforming
 analysis data (e.g., class hierarchy, deprecation markers) into Semgrep
-rule definitions.
+rule definitions, then filtering and normalizing the rules as a whole.
 """
 
-from .base import Processor
+from octoscanner.generator.pipeline_step import PipelineStep
+
 from .ignored_refs import IgnoredRefsProcessor
-from .python_compatibility import PythonCompatibilityProcessor
-from .python_deprecation import PythonDeprecationProcessor
-from .python_hooks import PythonHooksRemovalProcessor
-from .python_normalization import PythonNormalizationProcessor
-from .python_removal import PythonRemovalProcessor
-from .python_settings import PythonSettingsRemovalProcessor
-from .python_signature_change import PythonSignatureChangeProcessor
+from .normalization import NormalizationProcessor
+from .python.compatibility.processor import PythonCompatibilityProcessor
+from .python.control_properties.processor import PythonControlPropertiesProcessor
+from .python.hooks.processor import PythonHooksProcessor
+from .python.settings.processor import PythonSettingsProcessor
+from .python.signatures.processor import PythonSignaturesProcessor
+from .python.symbols.processor import PythonSymbolsBreakingProcessor, PythonSymbolsDeprecationProcessor
 
-PROCESSORS: list[Processor] = [
-    PythonDeprecationProcessor(),
-    PythonRemovalProcessor(),
-    PythonSignatureChangeProcessor(),
-    PythonSettingsRemovalProcessor(),
+GENERATION_PROCESSORS: list[PipelineStep] = [
+    PythonSymbolsDeprecationProcessor(),
+    PythonSymbolsBreakingProcessor(),
+    PythonSignaturesProcessor(),
+    PythonSettingsProcessor(),
     PythonCompatibilityProcessor(),
-    PythonHooksRemovalProcessor(),
-    IgnoredRefsProcessor(),
-    PythonNormalizationProcessor(),
+    PythonControlPropertiesProcessor(),
+    PythonHooksProcessor(),
 ]
-"""Ordered list of pipeline processors, executed sequentially."""
+"""Processors that generate the rules, in the order they must run."""
 
-__all__ = ["PROCESSORS"]
+FILTERING_PROCESSORS: list[PipelineStep] = [
+    IgnoredRefsProcessor(),
+]
+"""Processors that filter the rules, in the order they must run."""
+
+NORMALIZATION_PROCESSORS: list[PipelineStep] = [
+    NormalizationProcessor(),
+]
+"""Processors that normalize the rules, in the order they must run."""
+
+__all__ = ["FILTERING_PROCESSORS", "GENERATION_PROCESSORS", "NORMALIZATION_PROCESSORS"]
